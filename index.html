@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Balon Görevi</title>
+
+  <script src="https://unpkg.com/jspsych@8.2.3"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-html-button-response@2.1.0"></script>
+  <script src="https://unpkg.com/@jspsych-contrib/plugin-bart"></script>
+  <link href="https://unpkg.com/jspsych@8.2.3/css/jspsych.css" rel="stylesheet" type="text/css" />
+
+  <style>
+    body {
+      background: #ffffff;
+    }
+
+    .jspsych-content {
+      max-width: 900px;
+    }
+
+    .bart-metin {
+      line-height: 1.65;
+      text-align: left;
+    }
+
+    .bart-metin h3 {
+      margin-bottom: 18px;
+    }
+  </style>
+</head>
+<body></body>
+
+<script>
+  // BURAYA POST_BART anonim linkini yapıştır
+  const POST_BART_BASE_URL = "https://baskentpsychology.eu.qualtrics.com/jfe/form/SV_37p8acGUORW6A2W";
+
+  // GÖREV AYARLARI
+  const POINTS_PER_PUMP = 10;          // her başarılı pump = 10 deney parası
+  const N = 6;                         // 6. pump patlatır -> teorik olarak bir balonda en fazla 50 kasaya alınabilir
+  const NUM_BALLOONS = 30;             // toplam balon sayısı
+  const CURRENCY_LABEL = "deney parası";
+
+  // PRE_BART'tan gelen parametreleri oku
+  const params = new URLSearchParams(window.location.search);
+  const participant_code = params.get("participant_code") || "";
+  const reward_type = params.get("reward_type") || "";
+  const time_frame = params.get("time_frame") || "";
+  const condition_code = params.get("condition_code") || "";
+
+  // Koşul metni
+  let rewardText = "";
+  if (reward_type === "personal") {
+    rewardText = "Bu görevde kazanacağınız deney parası size aittir.";
+  } else if (reward_type === "altruistic") {
+    rewardText = "Bu görevde kazanacağınız deney parası ağaç dikimi için bağışlanacaktır.";
+  } else {
+    rewardText = "Ödül türü bilgisi alınamadı.";
+  }
+
+  let timeText = "";
+  if (time_frame === "immediate") {
+    timeText = "Ödül hemen verilecektir.";
+  } else if (time_frame === "delayed") {
+    timeText = "Ödül daha ileri bir tarihte verilecektir.";
+  } else {
+    timeText = "Zaman çerçevesi bilgisi alınamadı.";
+  }
+
+  // Her balon için 1 ile 6 arasında patlama eşiği üret
+  // threshold = 6 ise 6. pump balonu patlatır
+  function generateThreshold() {
+    return Math.floor(Math.random() * N) + 1;
+  }
+
+  let total_points = 0;
+
+  const jsPsych = initJsPsych({
+    on_finish: function () {
+      const bartRows = jsPsych.data.get().filter({ task: "bart" }).values();
+
+      const explosions = bartRows.filter(row => row.popped === true).length;
+
+      const mean_pumps = bartRows.length
+        ? (bartRows.reduce((sum, row) => sum + (row.pumps || 0), 0) / bartRows.length).toFixed(2)
+        : "0.00";
+
+      const nonExploded = bartRows.filter(row => row.popped === false);
+
+      const adjusted_pumps = nonExploded.length
+        ? (nonExploded.reduce((sum, row) => sum + (row.pumps || 0), 0) / nonExploded.length).toFixed(2)
+        : "0.00";
+
+      const redirectURL =
+        POST_BART_BASE_URL +
+        "?participant_code=" + encodeURIComponent(participant_code) +
+        "&reward_type=" + encodeURIComponent(reward_type) +
+        "&time_frame=" + encodeURIComponent(time_frame) +
+        "&condition_code=" + encodeURIComponent(condition_code) +
+        "&bart_complete=1" +
+        "&bart_total_points=" + encodeURIComponent(total_points) +
+        "&bart_explosions=" + encodeURIComponent(explosions) +
+        "&bart_mean_pumps=" + encodeURIComponent(mean_pumps) +
+        "&bart_adjusted_pumps=" + encodeURIComponent(adjusted_pumps);
+
+      window.location.href = redirectURL;
+    }
+  });
+
+  // Tüm trial'lara ortak veri ekle
+  jsPsych.data.addProperties({
+    participant_code: participant_code,
+    reward_type: reward_type,
+    time_frame: time_frame,
+    condition_code: condition_code
+  });
+
+  const timeline = [];
+
+  // Açılış ekranı
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `
+      <div class="bart-metin">
+        <h3>Balon Görevi</h3>
+        <p>Bu görevde ekranda görünen balonu şişireceksiniz.</p>
+        <p>Her başarılı şişirme size <strong>${POINTS_PER_PUMP} ${CURRENCY_LABEL}</strong> kazandırır.</p>
+        <p>İstediğiniz anda <strong>Kasaya Al</strong> seçeneği ile o balondaki birikimi koruyabilirsiniz.</p>
+        <p>Balon patlarsa, yalnızca o balonda biriken miktarı kaybedersiniz.</p>
+        <p>Bu görevde kullanılan ${CURRENCY_LABEL}, yalnızca görev içindeki puanlama sistemini ifade etmektedir.</p>
+        <hr>
+        <p><strong>Koşul bilgisi</strong></p>
+        <p>${rewardText}</p>
+        <p>${timeText}</p>
+        <p>Katılımcı kodu: <strong>${participant_code || "TEST"}</strong></p>
+      </div>
+    `,
+    choices: ["Göreve Başla"]
+  });
+
+  // 30 balon
+  for (let i = 0; i < NUM_BALLOONS; i++) {
+    timeline.push({
+      type: jsPsychBart,
+      pop_threshold: generateThreshold(),
+      starting_total_points: () => total_points,
+      points_per_pump: POINTS_PER_PUMP,
+
+      // Türkçe butonlar
+      pump_button_label: "Şişir",
+      collect_button_label: "Kasaya Al",
+
+      // Türkçe sayaç başlıkları
+      current_value_label: "Bu balondaki birikim",
+      total_points_label: "Toplam birikim",
+
+      // Türkçe sayı biçimi
+      point_display_format: function(points) {
+        return `${points} ${CURRENCY_LABEL}`;
+      },
+      total_points_format: function(points) {
+        return `${points} ${CURRENCY_LABEL}`;
+      },
+
+      show_balloon_value: true,
+      show_total_points: true,
+
+      balloon_color: "#3b82f6",
+      max_pumps: 6,
+
+      data: {
+        task: "bart",
+        balloon_number: i + 1
+      },
+      on_finish: function(data) {
+        total_points = data.total_points;
+      }
+    });
+  }
+
+  // Son ekran
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: () => `
+      <div class="bart-metin">
+        <h3>Görev tamamlandı</h3>
+        <p>Toplam birikiminiz: <strong>${total_points} ${CURRENCY_LABEL}</strong></p>
+        <p>Devam ettiğinizde anketin sonraki kısmına geçeceksiniz.</p>
+      </div>
+    `,
+    choices: ["Devam Et"]
+  });
+
+  jsPsych.run(timeline);
+</script>
+</html>
